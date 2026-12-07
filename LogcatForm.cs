@@ -52,6 +52,7 @@ internal sealed partial class LogcatForm : Form
     private readonly CheckBox _showWarn = Toggle("⚠ 0", true);
     private readonly CheckBox _showError = Toggle("⛔ 0", true);
     private readonly TextBox _searchBox = new() { Width = 220, Margin = new Padding(3, 5, 3, 3), PlaceholderText = "Tìm (tag hoặc nội dung)..." };
+    private readonly CheckBox _unityOnly = new() { Text = "Chỉ log Unity", AutoSize = true, Checked = true, Margin = new Padding(10, 7, 3, 3) };
     private readonly CheckBox _appOnly = new() { Text = "Chỉ app:", AutoSize = true, Margin = new Padding(10, 7, 0, 3) };
     private readonly TextBox _packageBox = new() { Width = 240, Margin = new Padding(0, 5, 3, 3), PlaceholderText = "com.company.game" };
     private readonly CheckBox _pauseBox = new() { Text = "Tạm dừng", AutoSize = true, Margin = new Padding(10, 7, 3, 3) };
@@ -121,6 +122,9 @@ internal sealed partial class LogcatForm : Form
 
         var tips = new ToolTip();
         tips.SetToolTip(_collapse, "Như nút Collapse của Unity: log giống hệt nhau (cả stack trace) chỉ hiện 1 dòng, kèm số lần");
+        tips.SetToolTip(_unityOnly, "Chỉ giữ log có tag đúng bằng \"Unity\" (Debug.Log / LogWarning / LogError / Exception)\n" +
+                                    "và các tag báo crash: " + string.Join(", ", CrashTags) + ".\n" +
+                                    "Ẩn log hệ thống chạy trong process game như ViewRootImpl, InsetsController, SurfaceView...");
         tips.SetToolTip(_showLog, "Hiện / ẩn log thường (Verbose, Debug, Info)");
         tips.SetToolTip(_showWarn, "Hiện / ẩn Warning");
         tips.SetToolTip(_showError, "Hiện / ẩn Error và crash");
@@ -130,7 +134,7 @@ internal sealed partial class LogcatForm : Form
         [
             new Label { Text = "Máy:", AutoSize = true, Margin = new Padding(3, 8, 0, 3) }, _deviceBox, _startButton,
             Button("Xoá", ClearAsync, "Xoá log đang hiện và log cũ trên máy (logcat -c)"),
-            _collapse, _pauseBox, _autoScroll, _appOnly, _packageBox, _searchBox,
+            _collapse, _pauseBox, _autoScroll, _unityOnly, _appOnly, _packageBox, _searchBox,
             _showLog, _showWarn, _showError,
             Button("Lưu file...", SaveAsync, "Lưu các log đang hiện (đã lọc, đủ stack trace) ra file .txt"),
         ]);
@@ -149,6 +153,7 @@ internal sealed partial class LogcatForm : Form
         _deviceBox.SelectionChangeCommitted += async (_, _) => { Stop(); ClearView(); await StartAsync(); };
         foreach (var t in new[] { _collapse, _showLog, _showWarn, _showError }) t.CheckedChanged += (_, _) => RebuildView();
         _searchBox.TextChanged += (_, _) => RebuildView();
+        _unityOnly.CheckedChanged += (_, _) => RebuildView();
         _appOnly.CheckedChanged += async (_, _) => { await RefreshPidsAsync(); RebuildView(); };
         _packageBox.Leave += async (_, _) => { _appPids.Clear(); await RefreshPidsAsync(); RebuildView(); };
         _pauseBox.CheckedChanged += (_, _) => UpdateStatus();
@@ -340,11 +345,18 @@ internal sealed partial class LogcatForm : Form
         else _view.Add(new ViewRow(e));
     }
 
+    // Tag báo game văng: crash của Unity, exception Java, tín hiệu native, tombstone
+    private static readonly string[] CrashTags = ["CRASH", "AndroidRuntime", "libc", "DEBUG"];
+
     // Lọc theo app + chữ tìm (bộ đếm ⓘ ⚠ ⛔ tính trên kết quả này, như Unity)
     private bool PassesFilter(LogEntry e)
     {
         if (e.Level == '!') return true;   // lỗi của adb: luôn hiện
-        if (_appOnly.Checked && _packageBox.Text.Trim().Length > 0 && (e.Pid == 0 || !_appPids.Contains(e.Pid))) return false;
+        var crash = CrashTags.Contains(e.Tag);
+        if (_unityOnly.Checked && e.Tag != "Unity" && !crash) return false;
+        // Tombstone (tag DEBUG) do tiến trình crash_dump ghi, PID khác game → không lọc theo PID
+        var pidFree = _unityOnly.Checked && e.Tag == "DEBUG";
+        if (!pidFree && _appOnly.Checked && _packageBox.Text.Trim().Length > 0 && (e.Pid == 0 || !_appPids.Contains(e.Pid))) return false;
         var q = _searchBox.Text.Trim();
         return q.Length == 0
                || e.Tag.Contains(q, StringComparison.OrdinalIgnoreCase)
