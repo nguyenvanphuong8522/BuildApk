@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>ApkInstaller</RootNamespace>
+    <AssemblyName>ApkInstaller</AssemblyName>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+
+    <!-- Tăng số này mỗi lần phát hành; hiển thị trên thanh tiêu đề app -->
+    <Version>2.1</Version>
+    <Product>APK Installer</Product>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <!-- Sau khi publish single-file: đổi tên ApkInstaller.exe -> ApkInstaller_v<Version>.exe -->
+  <Target Name="RenameExeWithVersion" AfterTargets="Publish" Condition="'$(PublishSingleFile)' == 'true'">
+    <PropertyGroup>
+      <_PlainExe>$(PublishDir)$(AssemblyName).exe</_PlainExe>
+      <_VersionedExe>$(PublishDir)$(AssemblyName)_v$(Version).exe</_VersionedExe>
+    </PropertyGroup>
+    <Delete Files="$(_VersionedExe)" Condition="Exists('$(_PlainExe)')" />
+    <Move SourceFiles="$(_PlainExe)" DestinationFiles="$(_VersionedExe)" Condition="Exists('$(_PlainExe)')" />
+    <Message Importance="high" Text="$(AssemblyName) -&gt; $([System.IO.Path]::GetFullPath('$(_VersionedExe)'))" />
+  </Target>
+
+  <!-- Script mẫu cho Unity / Ubuntu, không thuộc tool -->
+  <ItemGroup>
+    <Compile Remove="unity/**;icon/**" />
+    <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
+  </ItemGroup>
+</Project>

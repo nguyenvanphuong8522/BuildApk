@@ -1,0 +1,12 @@
+# Build output
+bin/
+obj/
+publish/
+publish-standalone/
+
+# IDE
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
