@@ -8,6 +8,7 @@ Tool Windows (WinForms, .NET 10) cài APK lên nhiều điện thoại Android q
 - Lấy APK mới nhất từ thư mục build, copy về máy trước khi cài
 - Nhận tín hiệu build mới từ máy build (UDP broadcast + `latest.json`), tự copy, tự cài và báo bằng thông báo Windows
 - Chạy ngầm ở khay hệ thống, khởi động cùng Windows
+- Tự kiểm tra và bật cấu hình Windows để mở thư mục build chia sẻ (Samba guest): cho phép guest, tắt bắt buộc ký SMB (nút ⚙ Cài đặt)
 - Logcat kiểu Console của Unity: gom stack trace, Collapse, lọc Log / Warning / Error, chỉ log của app
 
 ## Build

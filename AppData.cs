@@ -42,6 +42,7 @@ public sealed class AppData
     public string BuildFolder { get; set; } = "";   // nút "Lấy APK mới nhất" lấy file .apk mới nhất trong thư mục này (kể cả thư mục con)
     public bool AutoPrefetch { get; set; } = true;  // định kỳ copy sẵn bản mới nhất trong BuildFolder về máy
     public bool AutoInstall { get; set; }           // copy bản mới xong → tự cài lên các máy đang tick (gỡ bản cũ hay không: theo OptClean)
+    public bool SmbPromptShown { get; set; }        // đã kiểm tra cấu hình mở thư mục chia sẻ (guest + ký SMB) lần đầu mở tool
     public bool TrayHintShown { get; set; }         // đã báo "tool vẫn chạy ngầm ở khay hệ thống" lần đầu bấm X
     public int NotifyPort { get; set; } = 47800;    // cổng UDP nhận tín hiệu "build mới" từ máy build
 

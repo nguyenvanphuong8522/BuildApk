@@ -163,9 +163,10 @@ public sealed class MainForm : Form
     private void BuildLayout()
     {
         // --- Thanh trên: đường dẫn adb ---
-        var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 6, Padding = new Padding(8, 8, 8, 2) };
+        var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 7, Padding = new Padding(8, 8, 8, 2) };
         top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -178,6 +179,9 @@ public sealed class MainForm : Form
         var firewall = MakeButton("Mở cổng nhận tín hiệu build", OpenFirewallAsync);
         _tips.SetToolTip(firewall, "Cho phép Windows Firewall nhận UDP từ máy build (publish-build.sh).\nChỉ cần làm 1 lần mỗi máy, cần quyền Admin.");
         top.Controls.Add(firewall, 5, 0);
+        var settings = MakeButton("⚙ Cài đặt...", ShowSmbSetupAsync);
+        _tips.SetToolTip(settings, "Bật cấu hình Windows để mở thư mục build chia sẻ (vd. \\\\192.168.1.144\\BuildSharing) không cần mật khẩu.\nTự kiểm tra lần đầu mở tool.");
+        top.Controls.Add(settings, 6, 0);
 
         // --- Thiết bị ---
         _deviceGrid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "Cài", FillWeight = 12, MinimumWidth = 36 });
@@ -320,7 +324,7 @@ public sealed class MainForm : Form
         Resize += (_, _) => { if (WindowState == FormWindowState.Minimized && Visible) HideToTray(); };
         Shown += (_, _) =>
         {
-            if (!_startHidden) return;
+            if (!_startHidden) { BeginInvoke(async () => await Guard(FirstRunSmbCheckAsync)); return; }
             Hide();   // khởi động cùng Windows (--tray): chạy ngầm luôn, không hiện cửa sổ
             Opacity = 1;
         };
@@ -1397,6 +1401,40 @@ public sealed class MainForm : Form
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
         BringToFront();
+        if (!_data.SmbPromptShown) BeginInvoke(async () => await Guard(FirstRunSmbCheckAsync));
+    }
+
+    // ===================== Cấu hình mở thư mục chia sẻ (guest + ký SMB) =====================
+
+    private bool _smbChecking;
+
+    /// <summary>Lần đầu mở tool (cửa sổ hiện ra): chưa bật đủ thì hiện popup để bật.</summary>
+    private async Task FirstRunSmbCheckAsync()
+    {
+        if (_data.SmbPromptShown || _smbChecking) return;
+        _smbChecking = true;
+        try
+        {
+            var status = await SmbSetup.CheckAsync();
+            _data.SmbPromptShown = true;
+            SaveData();
+            if (status.Ok)
+            {
+                Log("Cấu hình mở thư mục chia sẻ: đã bật đủ (guest + không bắt buộc ký SMB).", Gray);
+                return;
+            }
+            Log("Máy này chưa bật cấu hình mở thư mục chia sẻ không cần mật khẩu → mở popup Cài đặt.", Orange);
+            using var dlg = new SmbSetupForm(firstRun: true, SaveData, Icon) { Initial = status };
+            dlg.ShowDialog(this);
+        }
+        finally { _smbChecking = false; }
+    }
+
+    private Task ShowSmbSetupAsync()
+    {
+        using var dlg = new SmbSetupForm(firstRun: false, SaveData, Icon);
+        dlg.ShowDialog(this);
+        return Task.CompletedTask;
     }
 
     // ===================== Chạy ngầm (khay hệ thống) =====================
@@ -1421,7 +1459,8 @@ public sealed class MainForm : Form
         var open = new ToolStripMenuItem("Mở APK Installer", null, (_, _) => RestoreWindow()) { Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
         _trayAutoInstall = new ToolStripMenuItem("Tự cài bản mới lên máy đã tick", null, (_, _) => _optAutoInstall.Checked = !_optAutoInstall.Checked);
         _trayStartup = new ToolStripMenuItem("Khởi động cùng Windows (chạy ngầm)", null, (_, _) => ToggleStartup());
-        menu.Items.AddRange([open, new ToolStripSeparator(), _trayAutoInstall, _trayStartup, new ToolStripSeparator(),
+        var settings = new ToolStripMenuItem("Cài đặt mở thư mục chia sẻ...", null, (_, _) => { RestoreWindow(); _ = Guard(ShowSmbSetupAsync); });
+        menu.Items.AddRange([open, new ToolStripSeparator(), _trayAutoInstall, _trayStartup, settings, new ToolStripSeparator(),
             new ToolStripMenuItem("Thoát", null, (_, _) => ExitApp())]);
         menu.Opening += (_, _) =>
         {

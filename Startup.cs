@@ -10,7 +10,7 @@ internal static class Startup
     private const string ValueName = "APK Installer";
 
     // Chạy thử với thư mục dữ liệu riêng (APKINSTALLER_DATA) thì không đụng tới registry thật
-    private static bool IsTestRun => Environment.GetEnvironmentVariable("APKINSTALLER_DATA") is { Length: > 0 };
+    internal static bool IsTestRun => Environment.GetEnvironmentVariable("APKINSTALLER_DATA") is { Length: > 0 };
 
     private static string Command => $"\"{Environment.ProcessPath}\" {TrayArg}";
 
