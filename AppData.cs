@@ -28,6 +28,13 @@ public sealed class SavedApk
     public bool IsNew { get; set; }                  // bản build mới tự về, chưa cài lần nào → tô "MỚI"
 }
 
+/// <summary>Kích thước màn hình người dùng tự lưu trong cửa sổ "Tỉ lệ màn hình".</summary>
+public sealed class SavedScreenSize
+{
+    public string Name { get; set; } = "";
+    public string Value { get; set; } = "";   // đúng như đã gõ: "1536x2048", "20:9", "2.22"
+}
+
 public sealed class AppData
 {
     public string AdbPath { get; set; } = "";
@@ -46,6 +53,7 @@ public sealed class AppData
     public bool TrayHintShown { get; set; }         // đã báo "tool vẫn chạy ngầm ở khay hệ thống" lần đầu bấm X
     public int NotifyPort { get; set; } = 47800;    // cổng UDP nhận tín hiệu "build mới" từ máy build
     public Dictionary<string, string> ScreenOriginals { get; set; } = new();   // ro.serialno → màn hình trước khi giả lập tỉ lệ, để trả về đúng
+    public List<SavedScreenSize> ScreenSizes { get; set; } = [];   // kích thước tự lưu, dùng chung cho mọi máy
     public int PerfTargetFps { get; set; } = 55;    // mốc FPS trong cửa sổ "Đo hiệu năng"
     public string PhoneFolder { get; set; } = "";     // thư mục trên điện thoại xem lần trước (cửa sổ "File trên máy")
     public string ScreenshotSaveDir { get; set; } = "";   // nơi lưu ảnh chụp màn hình; trống = Pictures\ApkInstaller

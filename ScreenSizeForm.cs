@@ -11,7 +11,9 @@ internal sealed class ScreenSizeForm : Form
     private readonly AppData _data;
     private readonly Label _original = new() { AutoSize = true, Margin = new Padding(3, 6, 3, 3) };
     private readonly Label _current = new() { AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(3, 6, 3, 3) };
-    private readonly ComboBox _input = new() { Dock = DockStyle.Fill, Margin = new Padding(3, 4, 3, 3) };
+    private readonly ComboBox _input = new() { Dock = DockStyle.Fill, MaxDropDownItems = 16, Margin = new Padding(3, 4, 3, 3) };
+    private readonly Button _saveSize = new() { Text = "Lưu kèm tên...", AutoSize = true, Height = 28, Enabled = false };
+    private readonly Button _removeSize = new() { Text = "Xoá khỏi danh sách", AutoSize = true, Height = 28, Enabled = false };
     private readonly Label _preview = new() { AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(3, 4, 3, 8) };
     private readonly ComboBox _cutout = new()
     {
@@ -67,6 +69,11 @@ internal sealed class ScreenSizeForm : Form
             "4:3 (iPad)",
             "16:10 (tablet Android)",
         ]);
+        foreach (SavedScreenSize saved in _data.ScreenSizes)
+            _input.Items.Insert(0, TextOf(saved));
+
+        FlowLayoutPanel saveButtons = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, 6) };
+        saveButtons.Controls.AddRange([_saveSize, _removeSize]);
 
         Button close = new Button { Text = "Đóng", AutoSize = true, Height = 30, DialogResult = DialogResult.Cancel };
         FlowLayoutPanel buttons = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 4, 0, 0) };
@@ -88,19 +95,22 @@ internal sealed class ScreenSizeForm : Form
         table.Controls.Add(MakeLabel("Tỉ lệ mới:"), 0, 2);
         table.Controls.Add(_input, 1, 2);
         table.Controls.Add(_preview, 1, 3);
-        table.Controls.Add(MakeLabel("Tai thỏ:"), 0, 4);
-        table.Controls.Add(_cutout, 1, 4);
-        table.Controls.Add(hint, 0, 5);
+        table.Controls.Add(saveButtons, 1, 4);
+        table.Controls.Add(MakeLabel("Tai thỏ:"), 0, 5);
+        table.Controls.Add(_cutout, 1, 5);
+        table.Controls.Add(hint, 0, 6);
         table.SetColumnSpan(hint, 2);
-        table.Controls.Add(buttons, 0, 6);
+        table.Controls.Add(buttons, 0, 7);
         table.SetColumnSpan(buttons, 2);
-        table.Controls.Add(_status, 0, 7);
+        table.Controls.Add(_status, 0, 8);
         table.SetColumnSpan(_status, 2);
         Controls.Add(table);
 
         AcceptButton = _apply;
         CancelButton = close;
         _input.TextChanged += OnInputChanged;
+        _saveSize.Click += OnSaveSizeClick;
+        _removeSize.Click += OnRemoveSizeClick;
         _apply.Click += OnApplyClick;
         _reset.Click += OnResetClick;
         Shown += OnShown;
@@ -177,6 +187,85 @@ internal sealed class ScreenSizeForm : Form
     }
 
     private void OnInputChanged(object? sender, EventArgs e) => UpdateView();
+
+    // ---------- Kích thước tự lưu ----------
+
+    private static string TextOf(SavedScreenSize saved) => $"{saved.Value} ({saved.Name})";
+
+    /// <summary>Kích thước tự lưu đang chọn trong ô nhập, null nếu đang gõ tay hoặc chọn mục có sẵn.</summary>
+    private SavedScreenSize? SelectedSize()
+    {
+        SavedScreenSize? selected = null;
+        foreach (SavedScreenSize saved in _data.ScreenSizes)
+        {
+            if (TextOf(saved) == _input.Text)
+                selected = saved;
+        }
+        return selected;
+    }
+
+    private static string? CheckSizeName(string[] values)
+    {
+        string? error = null;
+        if (values[0].Length == 0)
+            error = "Nhập tên, ví dụ iPad mini.";
+        return error;
+    }
+
+    private void OnSaveSizeClick(object? sender, EventArgs e)
+    {
+        string value = ScreenSize.WithoutNote(_input.Text);
+        using FieldDialog dlg = new FieldDialog($"Lưu kích thước {value}",
+            "Lần sau chọn lại được trong danh sách, dùng cho mọi điện thoại. Trùng tên đã có thì thay kích thước cũ.",
+            ("Tên", SelectedSize()?.Name ?? ""));
+        dlg.Validator = CheckSizeName;
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+        {
+            SavedScreenSize? old = null;
+            foreach (SavedScreenSize saved in _data.ScreenSizes)
+            {
+                if (saved.Name.Equals(dlg.Values[0], StringComparison.OrdinalIgnoreCase))
+                    old = saved;
+            }
+            if (old != null)
+                RemoveSize(old);
+            SavedScreenSize added = new SavedScreenSize { Name = dlg.Values[0], Value = value };
+            _data.ScreenSizes.Add(added);
+            _input.Items.Insert(0, TextOf(added));
+            _input.Text = TextOf(added);
+            SaveSizes($"✓ Đã lưu \"{added.Name}\" = {added.Value}.");
+        }
+    }
+
+    private void OnRemoveSizeClick(object? sender, EventArgs e)
+    {
+        SavedScreenSize? selected = SelectedSize();
+        if (selected != null)
+        {
+            RemoveSize(selected);
+            _input.Text = selected.Value;
+            SaveSizes($"Đã xoá \"{selected.Name}\" khỏi danh sách. Màn hình điện thoại không đổi.");
+        }
+    }
+
+    private void RemoveSize(SavedScreenSize saved)
+    {
+        _data.ScreenSizes.Remove(saved);
+        _input.Items.Remove(TextOf(saved));
+    }
+
+    private void SaveSizes(string done)
+    {
+        try
+        {
+            _data.Save();
+            ShowStatus(done, Green);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ShowError(ex);
+        }
+    }
 
     private async void OnApplyClick(object? sender, EventArgs e)
     {
@@ -310,6 +399,8 @@ internal sealed class ScreenSizeForm : Form
             _preview.ForeColor = error == null ? Green : Red;
         }
         _apply.Enabled = canApply && !_busy;
+        _saveSize.Enabled = canApply && !_busy;
+        _removeSize.Enabled = SelectedSize() != null && !_busy;
         _reset.Enabled = IsSimulating && !_busy;
         _cutout.Enabled = _info != null && _info.Cutouts.Count > 0 && !_busy;
     }

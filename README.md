@@ -6,7 +6,7 @@ Tool Windows (WinForms, .NET 10) cài APK lên nhiều điện thoại Android q
 - Tạo bộ cài một file exe cho máy tính khác (nút "Tạo bộ cài..."): bấm đúp là cài xong, có sẵn adb, aapt và danh sách máy; không cần Unity hay .NET (vẫn phải ghép nối mỗi điện thoại 1 lần)
 - Cài song song lên các máy đã tick; tuỳ chọn gỡ bản cũ, cho phép hạ version, tự cấp quyền, mở app sau khi cài
 - Xoá data (như mới cài), mở / gỡ app, xem cấu hình máy
-- Giả lập tỉ lệ màn hình trên điện thoại (`wm size`): nhập `4:3`, `2.22` hoặc `2400x1080`, chọn thêm kiểu tai thỏ, có nút trả về gốc
+- Giả lập tỉ lệ màn hình trên điện thoại (`wm size`): nhập `4:3`, `2.22` hoặc `2400x1080`, lưu kèm tên để chọn lại cho mọi máy, chọn thêm kiểu tai thỏ, có nút trả về gốc
 - Chụp màn hình một máy hoặc mọi máy đã tick cùng lúc: ảnh copy sẵn vào clipboard và lưu ở `Pictures\ApkInstaller` (đổi trong ⚙ Cài đặt)
 - Quay video màn hình (tối đa 3 phút mỗi lần), dừng là tự lưu về `Videos\ApkInstaller` trên máy tính (đổi trong ⚙ Cài đặt)
 - Duyệt thư mục trên điện thoại (kể cả `Android/data` của game) và lấy file, thư mục về máy tính

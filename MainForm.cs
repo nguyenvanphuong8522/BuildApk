@@ -174,7 +174,10 @@ public sealed class MainForm : Form
         };
         tab.FlatAppearance.BorderColor = Color.Silver;
         tab.FlatAppearance.CheckedBackColor = Color.FromArgb(214, 232, 250);
-        _tips.SetToolTip(tab, string.Join("\n", controls.Select(c => c.Text)));
+        string buttonNames = "";
+        foreach (Control control in controls)
+            buttonNames += control.Text + "\n";
+        _tips.SetToolTip(tab, buttonNames.TrimEnd());
         ShowGroup(tab);
         tab.CheckedChanged += OnGroupTabChanged;
         tabs.Controls.Add(tab);

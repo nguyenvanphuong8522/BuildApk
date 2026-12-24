@@ -158,7 +158,7 @@ public static class ScreenSize
 
         double longSide = Math.Max(original.Width, original.Height);
         double shortSide = Math.Min(original.Width, original.Height);
-        string text = Regex.Replace(input, @"\(.*?\)", "").Trim().Replace(',', '.');   // bỏ phần chú thích "(iPad)"
+        string text = WithoutNote(input).Replace(',', '.');
         Match pair = Regex.Match(text, @"^([0-9]+(?:\.[0-9]+)?)\s*[:/xX×*]\s*([0-9]+(?:\.[0-9]+)?)$");
         Match single = Regex.Match(text, @"^[0-9]+(?:\.[0-9]+)?$");
 
@@ -209,6 +209,9 @@ public static class ScreenSize
         }
         return error;
     }
+
+    /// <summary>"4:3 (iPad)" → "4:3". Tên tự đặt có thể chứa sẵn ngoặc nên bỏ từ "(" đầu tiên tới ")" cuối cùng.</summary>
+    public static string WithoutNote(string input) => Regex.Replace(input, @"\(.*\)", "").Trim();
 
     public static double Ratio(Size size) => Math.Max(size.Width, size.Height) / (double)Math.Min(size.Width, size.Height);
 
