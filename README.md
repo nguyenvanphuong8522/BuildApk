@@ -16,6 +16,7 @@ Tool Windows (WinForms, .NET 10) cài APK lên nhiều điện thoại Android q
 - Nhận tín hiệu build mới từ máy build (UDP broadcast + `latest.json`), tự copy, tự cài và báo bằng thông báo Windows
 - Chạy ngầm ở khay hệ thống, khởi động cùng Windows
 - Tự kiểm tra và bật cấu hình Windows để mở thư mục build chia sẻ (Samba guest): cho phép guest, tắt bắt buộc ký SMB (nút ⚙ Cài đặt)
+- Hướng dẫn cho người mới có sẵn trong tool: tự mở ở lần đầu, đọc lại bằng nút "? Hướng dẫn" ở góc trên bên phải
 - Logcat kiểu Console của Unity: gom stack trace, Collapse, lọc Log / Warning / Error, chỉ log của app
 
 ## Build
@@ -25,6 +26,14 @@ dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=
 ```
 
 Ra file `publish-standalone/ApkInstaller_v<Version>.exe` (chạy được trên máy chưa cài .NET). Bỏ `--self-contained true` và các tuỳ chọn nén để có bản nhỏ cần .NET 10 Desktop Runtime.
+
+## Hướng dẫn trong tool
+
+Mỗi trang là một ảnh trong `guide/`, nhúng vào exe. Sửa tài liệu xong thì xuất PDF khổ A4 rồi tạo lại ảnh:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File guide\tao-anh.ps1 <file.pdf>
+```
 
 ## Báo bản build mới
 

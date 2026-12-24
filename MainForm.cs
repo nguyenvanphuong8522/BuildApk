@@ -217,11 +217,19 @@ public sealed class MainForm : Form
     private void BuildLayout()
     {
         // --- Thanh trên ---
-        FlowLayoutPanel top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 8, 8, 0) };
+        FlowLayoutPanel top = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Margin = new Padding(0) };
         Button settings = MakeButton("⚙ Cài đặt...", ShowSettingsAsync);
         _tips.SetToolTip(settings, "Nơi lưu ảnh, video; thư mục build, tự copy / tự cài bản mới; adb.exe; khởi động cùng Windows.");
         top.Controls.Add(settings);
         top.Controls.Add(MakeButton("Khởi động lại ADB", RestartAdbAsync));
+        Button guide = MakeButton("? Hướng dẫn", ShowGuideAsync);
+        _tips.SetToolTip(guide, "Mở hướng dẫn dùng tool. Vừa đọc vừa làm theo được.");
+
+        TableLayoutPanel header = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Padding = new Padding(8, 8, 8, 0) };
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        header.Controls.Add(top, 0, 0);
+        header.Controls.Add(guide, 1, 0);
 
         // --- Thiết bị ---
         _deviceGrid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "Cài", FillWeight = 12, MinimumWidth = 36 });
@@ -379,7 +387,7 @@ public sealed class MainForm : Form
         _mainSplit.Panel2.Controls.Add(logGroup);
 
         Controls.Add(_mainSplit);
-        Controls.Add(top);
+        Controls.Add(header);
     }
 
     private void WireEvents()
@@ -400,7 +408,7 @@ public sealed class MainForm : Form
         Resize += (_, _) => { if (WindowState == FormWindowState.Minimized && Visible) HideToTray(); };
         Shown += (_, _) =>
         {
-            if (!_startHidden) { BeginInvoke(async () => await Guard(FirstRunSmbCheckAsync)); return; }
+            if (!_startHidden) { BeginInvoke(async () => await Guard(FirstRunAsync)); return; }
             Hide();   // khởi động cùng Windows (--tray): chạy ngầm luôn, không hiện cửa sổ
             Opacity = 1;
         };
@@ -1945,7 +1953,59 @@ public sealed class MainForm : Form
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
         BringToFront();
-        if (!_data.SmbPromptShown) BeginInvoke(async () => await Guard(FirstRunSmbCheckAsync));
+        if (!_data.GuideShown || !_data.SmbPromptShown) BeginInvoke(async () => await Guard(FirstRunAsync));
+    }
+
+    // ===================== Hướng dẫn =====================
+
+    private bool _guideOpen;
+    private volatile GuideForm? _guide;
+
+    /// <summary>Cửa sổ hiện ra lần đầu: mở hướng dẫn trước; bảng thư mục chia sẻ đợi đến khi đóng hướng dẫn.</summary>
+    private async Task FirstRunAsync()
+    {
+        if (!_data.GuideShown)
+        {
+            _data.GuideShown = true;
+            SaveData();
+            await ShowGuideAsync();
+        }
+        else if (!_guideOpen)
+            await FirstRunSmbCheckAsync();
+    }
+
+    private Task ShowGuideAsync()
+    {
+        if (!_guideOpen)
+        {
+            _guideOpen = true;
+            Thread thread = new Thread(RunGuide) { IsBackground = true };
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+        }
+        else if (_guide is { IsHandleCreated: true } guide)
+            guide.BeginInvoke(guide.BringForward);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Luồng riêng: hộp thoại của cửa sổ chính không khoá hướng dẫn → đang ghép nối vẫn cuộn đọc được.</summary>
+    private void RunGuide()
+    {
+        using (GuideForm guide = new GuideForm(Icon))
+        {
+            _guide = guide;
+            Application.Run(guide);
+            _guide = null;
+        }
+        try { BeginInvoke(OnGuideClosed); }
+        catch (InvalidOperationException) { }   // tool vừa thoát
+    }
+
+    private async void OnGuideClosed()
+    {
+        _guideOpen = false;
+        if (CanFocus)   // đang ẩn hoặc đang mở hộp thoại khác thì để lần mở cửa sổ sau
+            await Guard(FirstRunAsync);
     }
 
     // ===================== Cấu hình mở thư mục chia sẻ (guest + ký SMB) =====================
