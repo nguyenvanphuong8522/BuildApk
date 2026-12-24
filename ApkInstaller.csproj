@@ -11,7 +11,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
 
     <!-- Tăng số này mỗi lần phát hành; hiển thị trên thanh tiêu đề app -->
-    <Version>2.3</Version>
+    <Version>3.2</Version>
     <Product>APK Installer</Product>
     <ApplicationIcon>app.ico</ApplicationIcon>
   </PropertyGroup>
@@ -31,5 +31,7 @@
   <ItemGroup>
     <Compile Remove="unity/**;icon/**" />
     <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
+    <!-- adb + aapt cho máy không có Unity / Android SDK (BundledSdk.cs) -->
+    <EmbeddedResource Include="sdk\**" LogicalName="sdk\%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

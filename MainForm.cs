@@ -8,7 +8,6 @@ public sealed class MainForm : Form
 {
     private readonly AppData _data = AppData.Load();
 
-    private readonly TextBox _adbPathBox = new() { Dock = DockStyle.Fill, Margin = new Padding(3, 5, 3, 3) };
     private readonly DataGridView _deviceGrid = MakeGrid();
     private readonly DataGridView _apkGrid = MakeGrid();
     private readonly RichTextBox _logBox = new()
@@ -30,12 +29,7 @@ public sealed class MainForm : Form
         FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI", 10f, FontStyle.Bold), Margin = new Padding(3),
     };
     private Button _latestButton = null!;
-    private readonly CheckBox _optPrefetch = new() { Text = "Tự copy bản mới về máy", AutoSize = true, Margin = new Padding(4, 6, 4, 0) };
-    private readonly CheckBox _optAutoInstall = new()
-    {
-        Text = "→ rồi tự cài lên máy đã tick", AutoSize = true, Margin = new Padding(0, 6, 4, 0),
-        ForeColor = Color.FromArgb(46, 125, 50),
-    };
+    private readonly Label _autoStatus = new() { AutoSize = true, Margin = new Padding(4, 7, 4, 0) };
     private readonly Label _copyStatus = new() { AutoSize = true, ForeColor = Color.FromArgb(21, 101, 192), Margin = new Padding(4, 7, 4, 0) };
     private readonly System.Windows.Forms.Timer _prefetchTimer = new() { Interval = 60_000 };
     private readonly System.Windows.Forms.Timer _latestJsonTimer = new() { Interval = 15_000 };
@@ -55,6 +49,7 @@ public sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 4000 };
 
     private List<AdbDevice> _online = [];
+    private readonly Dictionary<string, string> _debugPackages = new();   // adb serial → game đang bật Firebase DebugView, rỗng = đang tắt
     private readonly HashSet<string> _checkedUnsaved = [];   // thiết bị chưa lưu được tick (theo adb serial)
     private bool _refreshingDevices, _refreshingApks, _suppressGridEvents;
 
@@ -147,6 +142,62 @@ public sealed class MainForm : Form
         return b;
     }
 
+    private static TableLayoutPanel MakeButtonGroups()
+    {
+        TableLayoutPanel groups = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Padding = new Padding(0, 2, 0, 2) };
+        groups.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        groups.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        return groups;
+    }
+
+    /// <summary>Một nhóm = một hàng: tên nhóm bên trái, các nút bên phải (hẹp quá thì xuống dòng trong nhóm).</summary>
+    /// <returns>Tên nhóm và hàng nút, để ẩn / hiện được cả nhóm.</returns>
+    private static Control[] AddButtonGroup(TableLayoutPanel groups, string name, Control[] controls)
+    {
+        int row = groups.RowCount++;
+        groups.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        FlowLayoutPanel buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Margin = new Padding(0) };
+        buttons.Controls.AddRange(controls);
+        Label title = new Label { Text = name, AutoSize = true, ForeColor = Gray, Margin = new Padding(0, 6, 8, 0) };
+        groups.Controls.Add(title, 0, row);
+        groups.Controls.Add(buttons, 1, row);
+        return [title, buttons];
+    }
+
+    /// <summary>Nhóm đóng mở được: bấm tab thì hiện / ẩn hàng nút của nhóm; nhóm nào đang mở được nhớ cho lần sau.</summary>
+    private void AddTabGroup(TableLayoutPanel groups, FlowLayoutPanel tabs, string id, string name, Control[] controls)
+    {
+        CheckBox tab = new CheckBox
+        {
+            Name = id, Tag = AddButtonGroup(groups, name, controls), Checked = _data.OpenButtonGroups.Contains(id),
+            Appearance = Appearance.Button, FlatStyle = FlatStyle.Flat, AutoSize = true, Margin = new Padding(0, 0, 4, 6),
+        };
+        tab.FlatAppearance.BorderColor = Color.Silver;
+        tab.FlatAppearance.CheckedBackColor = Color.FromArgb(214, 232, 250);
+        _tips.SetToolTip(tab, string.Join("\n", controls.Select(c => c.Text)));
+        ShowGroup(tab);
+        tab.CheckedChanged += OnGroupTabChanged;
+        tabs.Controls.Add(tab);
+    }
+
+    private static void ShowGroup(CheckBox tab)
+    {
+        Control[] group = (Control[])tab.Tag!;
+        foreach (Control control in group)
+            control.Visible = tab.Checked;
+        tab.Text = (tab.Checked ? "▾ " : "▸ ") + group[0].Text;
+    }
+
+    private void OnGroupTabChanged(object? sender, EventArgs e)
+    {
+        CheckBox tab = (CheckBox)sender!;
+        ShowGroup(tab);
+        _data.OpenButtonGroups.Remove(tab.Name);
+        if (tab.Checked)
+            _data.OpenButtonGroups.Add(tab.Name);
+        SaveData();
+    }
+
     private ToolStripMenuItem MenuItem(string text, Func<Task> onClick)
     {
         var m = new ToolStripMenuItem(text);
@@ -162,37 +213,32 @@ public sealed class MainForm : Form
 
     private void BuildLayout()
     {
-        // --- Thanh trên: đường dẫn adb ---
-        var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 7, Padding = new Padding(8, 8, 8, 2) };
-        top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        top.Controls.Add(new Label { Text = "ADB:", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 8, 4, 0) }, 0, 0);
-        top.Controls.Add(_adbPathBox, 1, 0);
-        top.Controls.Add(MakeButton("Chọn...", BrowseAdbAsync), 2, 0);
-        top.Controls.Add(MakeButton("Tự dò", DetectAdbAsync), 3, 0);
-        top.Controls.Add(MakeButton("Khởi động lại ADB", RestartAdbAsync), 4, 0);
-        var firewall = MakeButton("Mở cổng nhận tín hiệu build", OpenFirewallAsync);
-        _tips.SetToolTip(firewall, "Cho phép Windows Firewall nhận UDP từ máy build (publish-build.sh).\nChỉ cần làm 1 lần mỗi máy, cần quyền Admin.");
-        top.Controls.Add(firewall, 5, 0);
-        var settings = MakeButton("⚙ Cài đặt...", ShowSmbSetupAsync);
-        _tips.SetToolTip(settings, "Bật cấu hình Windows để mở thư mục build chia sẻ (vd. \\\\192.168.1.144\\BuildSharing) không cần mật khẩu.\nTự kiểm tra lần đầu mở tool.");
-        top.Controls.Add(settings, 6, 0);
+        // --- Thanh trên ---
+        FlowLayoutPanel top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 8, 8, 0) };
+        Button settings = MakeButton("⚙ Cài đặt...", ShowSettingsAsync);
+        _tips.SetToolTip(settings, "Nơi lưu ảnh, video; thư mục build, tự copy / tự cài bản mới; adb.exe; khởi động cùng Windows.");
+        top.Controls.Add(settings);
+        top.Controls.Add(MakeButton("Khởi động lại ADB", RestartAdbAsync));
 
         // --- Thiết bị ---
         _deviceGrid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "Cài", FillWeight = 12, MinimumWidth = 36 });
         _deviceGrid.Columns.Add(TextCol("Tên", 50));
         _deviceGrid.Columns.Add(TextCol("Địa chỉ", 50));
         _deviceGrid.Columns.Add(TextCol("Trạng thái", 45));
+        _deviceGrid.Columns.Add(TextCol("DebugView", 40));
         _deviceGrid.ContextMenuStrip = new ContextMenuStrip();
         _deviceGrid.ContextMenuStrip.Items.AddRange(
         [
             MenuItem("Thông tin máy...", ShowDeviceInfoAsync),
             MenuItem("Xem Logcat...", ShowLogcatAsync),
+            MenuItem("Tỉ lệ màn hình...", ShowScreenSizeAsync),
+            MenuItem("Chụp màn hình", CaptureSelectedAsync),
+            MenuItem("Chụp tất cả máy đã tick", CaptureCheckedAsync),
+            MenuItem("Quay video...", ShowScreenRecordAsync),
+            MenuItem("Đo hiệu năng...", ShowPerfAsync),
+            MenuItem("File trên máy...", ShowPhoneFilesAsync),
+            MenuItem("Bật Firebase DebugView...", EnableDebugViewAsync),
+            MenuItem("Tắt Firebase DebugView", DisableDebugViewAsync),
             new ToolStripSeparator(),
             MenuItem("Kết nối", ConnectSelectedAsync),
             MenuItem("Ngắt kết nối", DisconnectSelectedAsync),
@@ -202,19 +248,48 @@ public sealed class MainForm : Form
             MenuItem("Xoá khỏi danh sách", RemoveDeviceAsync),
         ]);
 
-        var devButtons = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(0, 2, 0, 2) };
-        devButtons.Controls.AddRange(
+        Button capture = MakeButton("Chụp màn hình", CaptureSelectedAsync);
+        _tips.SetToolTip(capture, "Chụp máy đang chọn: ảnh được copy sẵn để dán, và lưu vào thư mục chọn trong ⚙ Cài đặt.\nChụp nhiều máy cùng lúc: chuột phải vào bảng → Chụp tất cả máy đã tick.");
+
+        Button debugOn = MakeButton("Bật DebugView...", EnableDebugViewAsync);
+        _tips.SetToolTip(debugOn, "Bật Firebase DebugView trên máy đang chọn: chọn game trong danh sách package bạn tự nhập.\nGame sẽ bị tắt rồi mở lại. Bật xong rút dây được; khởi động lại điện thoại thì phải bật lại.");
+        Button debugOff = MakeButton("Tắt DebugView", DisableDebugViewAsync);
+        _tips.SetToolTip(debugOff, "Tắt Firebase DebugView trên máy đang chọn, để event lại tính vào báo cáo Analytics.\nGame đang mở thì bị tắt rồi mở lại.");
+
+        TableLayoutPanel devButtons = MakeButtonGroups();
+        FlowLayoutPanel tabs = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Margin = new Padding(0) };
+        devButtons.Controls.Add(tabs, 0, devButtons.RowCount++);
+        devButtons.SetColumnSpan(tabs, 2);
+        devButtons.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        AddTabGroup(devButtons, tabs, "connect", "Kết nối",
         [
             MakeButton("Ghép nối mới...", PairAsync),
             MakeButton("Kết nối", ConnectSelectedAsync),
             MakeButton("Kết nối tất cả", ConnectAllAsync),
-            MakeButton("Thông tin máy...", ShowDeviceInfoAsync),
-            MakeButton("Logcat...", ShowLogcatAsync),
             MakeButton("Ngắt", DisconnectSelectedAsync),
+            MakeButton("Wi-Fi cổng cố định (USB)", TcpipAsync),
+        ]);
+        AddTabGroup(devButtons, tabs, "screen", "Màn hình",
+        [
+            capture,
+            MakeButton("Quay video...", ShowScreenRecordAsync),
+            MakeButton("Tỉ lệ màn hình...", ShowScreenSizeAsync),
+        ]);
+        AddTabGroup(devButtons, tabs, "game", "Kiểm tra game",
+        [
+            MakeButton("Logcat...", ShowLogcatAsync),
+            MakeButton("Đo hiệu năng...", ShowPerfAsync),
+            debugOn,
+            debugOff,
+            MakeButton("File trên máy...", ShowPhoneFilesAsync),
+        ]);
+        AddTabGroup(devButtons, tabs, "list", "Danh sách máy",
+        [
+            MakeButton("Thông tin máy...", ShowDeviceInfoAsync),
             MakeButton("Thêm thủ công...", AddDeviceAsync),
             MakeButton("Sửa...", EditDeviceAsync),
             MakeButton("Xoá", RemoveDeviceAsync),
-            MakeButton("Wi-Fi cổng cố định (USB)", TcpipAsync),
+            MakeButton("Tạo bộ cài...", CreateSetupAsync),
         ]);
         var devGroup = new GroupBox { Text = "Thiết bị  (tick cột \"Cài\" để chọn máy sẽ cài; double-click = xem thông tin máy)", Dock = DockStyle.Fill, Padding = new Padding(6) };
         devGroup.Controls.Add(_deviceGrid);
@@ -246,24 +321,22 @@ public sealed class MainForm : Form
         _latestButton.ForeColor = Blue;
         UpdateLatestTooltip();
 
-        var apkButtons = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(0, 2, 0, 2) };
-        apkButtons.Controls.AddRange(
+        TableLayoutPanel apkButtons = MakeButtonGroups();
+        AddButtonGroup(apkButtons, "Lấy APK",
         [
             _latestButton,
-            MakeButton("Thư mục build...", ChooseBuildFolderAsync),
             MakeButton("Thêm APK...", AddApkFilesAsync),
             MakeButton("Thêm thư mục...", AddApkFolderAsync),
-            MakeButton("Xoá khỏi DS", RemoveApksAsync),
+            _autoStatus,
+        ]);
+        AddButtonGroup(apkButtons, "Danh sách APK",
+        [
             MakeButton("Mở thư mục", OpenApkFolderAsync),
             MakeButton("Làm mới", RefreshApkGridAsync),
-            _optPrefetch,
-            _optAutoInstall,
+            MakeButton("Xoá khỏi DS", RemoveApksAsync),
             _copyStatus,
         ]);
-        _tips.SetToolTip(_optPrefetch, $"Mỗi phút kiểm tra thư mục build; có APK mới thì copy sẵn về\n{ApkCache.Dir}\n(giữ {ApkCache.KeepCount} bản mới nhất)");
-        _tips.SetToolTip(_optAutoInstall, "Bản build mới copy về xong → tự cài lên các máy đang tick ở cột \"Cài\".\n" +
-                                          "Làm theo ô \"Gỡ bản cũ trước khi cài\": có tick thì tự gỡ app (XOÁ dữ liệu) rồi cài, không hỏi lại;\n" +
-                                          "không tick thì cài đè, giữ dữ liệu. Cài xong mỗi máy có thông báo Windows ở góc màn hình.");
+        _tips.SetToolTip(_autoStatus, "Đổi trong ⚙ Cài đặt → Bản build mới.");
         var apkGroup = new GroupBox { Text = "APK  (kéo thả file / thư mục vào đây; double-click = cài)", Dock = DockStyle.Fill, Padding = new Padding(6) };
         apkGroup.Controls.Add(_apkGrid);
         apkGroup.Controls.Add(apkButtons);
@@ -330,24 +403,9 @@ public sealed class MainForm : Form
         };
         if (_startHidden) Opacity = 0;   // tránh nháy cửa sổ trước khi ẩn
         _timer.Tick += async (_, _) => await Guard(RefreshDevicesAsync);
+        Activated += OnFormActivated;
         _prefetchTimer.Tick += async (_, _) => await Guard(PrefetchAsync);
-        _optPrefetch.CheckedChanged += async (_, _) =>
-        {
-            _data.AutoPrefetch = _optPrefetch.Checked;
-            SaveData();
-            _optAutoInstall.Enabled = _optPrefetch.Checked;
-            if (_optPrefetch.Checked) await Guard(PrefetchAsync);
-        };
-        _optAutoInstall.CheckedChanged += (_, _) => { _data.AutoInstall = _optAutoInstall.Checked; SaveData(); };
         _toastTimer.Tick += (_, _) => FlushInstallToasts();
-
-        _adbPathBox.TextChanged += (_, _) =>
-        {
-            Adb.AdbPath = _adbPathBox.Text.Trim().Trim('"');
-            _data.AdbPath = Adb.AdbPath;
-            _adbPathBox.BackColor = Adb.IsValid ? SystemColors.Window : Color.FromArgb(255, 235, 238);
-        };
-        _adbPathBox.Leave += (_, _) => SaveData();
 
         _optDowngrade.CheckedChanged += (_, _) => { _data.OptDowngrade = _optDowngrade.Checked; SaveData(); };
         _optGrant.CheckedChanged += (_, _) => { _data.OptGrant = _optGrant.Checked; SaveData(); };
@@ -404,7 +462,7 @@ public sealed class MainForm : Form
 
     private async Task OnLoadAsync()
     {
-        _topSplit.SplitterDistance = (int)(_topSplit.Width * 0.45);
+        _topSplit.SplitterDistance = (int)(_topSplit.Width * 0.5);
         _mainSplit.SplitterDistance = Math.Max(250, _mainSplit.Height - 200);
 
         _optDowngrade.Checked = _data.OptDowngrade;
@@ -413,15 +471,15 @@ public sealed class MainForm : Form
         _optClean.Checked = _data.OptClean;
 
         var adb = File.Exists(_data.AdbPath) ? _data.AdbPath : Adb.DetectAdb() ?? _data.AdbPath;
-        _adbPathBox.Text = adb;
-        SaveData();
+        SetAdbPath(adb);
 
+        ImportBundledDevices();
         RebuildDeviceGrid([]);
         await RefreshApkGridAsync();
 
         if (!Adb.IsValid)
         {
-            Log("Chưa tìm thấy adb.exe. Bấm \"Chọn...\" để trỏ tới platform-tools\\adb.exe " +
+            Log("Chưa tìm thấy adb.exe. Mở ⚙ Cài đặt để trỏ tới platform-tools\\adb.exe " +
                 "(Unity: ...\\Editor\\Data\\PlaybackEngines\\AndroidPlayer\\SDK\\platform-tools).", Orange);
         }
         else
@@ -432,15 +490,15 @@ public sealed class MainForm : Form
             await Adb.RunAsync(["start-server"], timeoutMs: 20000);
         }
         if (_data.Devices.Count == 0)
-            Log("Bắt đầu: bật Wireless debugging trên điện thoại → bấm \"Ghép nối mới...\" (chỉ cần làm 1 lần mỗi máy).", Blue);
+            Log("Bắt đầu: bật Wireless debugging trên điện thoại → bấm \"Ghép nối mới...\" ở nhóm Kết nối (chỉ cần làm 1 lần mỗi máy).", Blue);
 
         await RefreshDevicesAsync();
         _timer.Start();
 
-        _optAutoInstall.Checked = _data.AutoInstall;
-        _optAutoInstall.Enabled = _data.AutoPrefetch;
+        UpdateAutoStatus();
         StartBuildSignals();
-        _optPrefetch.Checked = _data.AutoPrefetch;   // bật → kiểm tra bản mới ngay
+        if (_data.AutoPrefetch)
+            _ = Guard(PrefetchAsync);   // kiểm tra bản mới ngay, không chờ copy xong
         _prefetchTimer.Start();
         await CheckLatestJsonAsync();
     }
@@ -471,7 +529,7 @@ public sealed class MainForm : Form
             Log($"{prefix}   {line}", Gray);
     }
 
-    private void SaveData()
+    internal void SaveData()
     {
         try { _data.Save(); }
         catch (Exception ex) { Log("Không lưu được dữ liệu: " + ex.Message, Red); }
@@ -480,7 +538,7 @@ public sealed class MainForm : Form
     private bool EnsureAdb()
     {
         if (Adb.IsValid) return true;
-        MessageBox.Show(this, "Chưa có đường dẫn adb.exe hợp lệ. Bấm \"Tự dò\" hoặc \"Chọn...\".", Text,
+        MessageBox.Show(this, "Chưa có đường dẫn adb.exe hợp lệ. Mở ⚙ Cài đặt, bấm \"Tự dò\" hoặc \"Chọn...\".", Text,
             MessageBoxButtons.OK, MessageBoxIcon.Warning);
         return false;
     }
@@ -490,39 +548,75 @@ public sealed class MainForm : Form
     private bool Confirm(string message) =>
         MessageBox.Show(this, message, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
 
-    private static string FormatSize(long bytes) => bytes switch
+    internal static string FormatSize(long bytes) => bytes switch
     {
         >= 1L << 30 => $"{bytes / (double)(1L << 30):0.00} GB",
         >= 1L << 20 => $"{bytes / (double)(1L << 20):0.0} MB",
         _ => $"{bytes / 1024.0:0} KB",
     };
 
-    // ===================== ADB path =====================
+    // ===================== Cài đặt =====================
 
-    private Task BrowseAdbAsync()
+    private Task ShowSettingsAsync()
     {
-        using var dlg = new OpenFileDialog { Title = "Chọn adb.exe", Filter = "adb.exe|adb.exe|Tất cả|*.*" };
-        if (File.Exists(Adb.AdbPath)) dlg.InitialDirectory = Path.GetDirectoryName(Adb.AdbPath);
-        if (dlg.ShowDialog(this) == DialogResult.OK)
+        SettingsForm? open = Application.OpenForms.OfType<SettingsForm>().FirstOrDefault();
+        if (open != null)
+            open.Activate();   // mở từ khay hệ thống khi cửa sổ Cài đặt đang mở sẵn
+        else
         {
-            _adbPathBox.Text = dlg.FileName;
-            SaveData();
+            using SettingsForm dlg = new SettingsForm(this, _data);
+            dlg.ShowDialog(this);
         }
         return Task.CompletedTask;
     }
 
-    private async Task DetectAdbAsync()
+    internal void SetAdbPath(string path)
     {
-        var found = Adb.DetectAdb();
-        if (found == null)
-        {
-            Info("Không tìm thấy adb.exe trong Android SDK / Unity / PATH.");
-            return;
-        }
-        _adbPathBox.Text = found;
+        Adb.AdbPath = path.Trim().Trim('"');
+        _data.AdbPath = Adb.AdbPath;
         SaveData();
-        Log($"ADB: {found}", Gray);
-        await RefreshDevicesAsync();
+    }
+
+    internal void SetBuildFolder(string path)
+    {
+        _data.BuildFolder = path;
+        SaveData();
+        UpdateLatestTooltip();
+        UpdateAutoStatus();
+        Log($"Thư mục build: {_data.BuildFolder}", Gray);
+    }
+
+    internal async Task SetAutoPrefetchAsync(bool enabled)
+    {
+        _data.AutoPrefetch = enabled;
+        SaveData();
+        UpdateAutoStatus();
+        if (enabled)
+            await Guard(PrefetchAsync);
+    }
+
+    internal void SetAutoInstall(bool enabled)
+    {
+        _data.AutoInstall = enabled;
+        SaveData();
+        UpdateAutoStatus();
+    }
+
+    /// <summary>Hai tuỳ chọn này nằm trong Cài đặt nên hiện ở cửa sổ chính là đang bật gì: tự cài có thể xoá dữ liệu trên điện thoại.</summary>
+    private void UpdateAutoStatus()
+    {
+        _autoStatus.ForeColor = Gray;
+        if (_data.BuildFolder.Length == 0)
+            _autoStatus.Text = "Chưa chọn thư mục build";
+        else if (!_data.AutoPrefetch)
+            _autoStatus.Text = "Không tự lấy bản mới";
+        else if (!_data.AutoInstall)
+            _autoStatus.Text = "Tự copy bản mới về máy";
+        else
+        {
+            _autoStatus.Text = "● Tự cài bản mới (máy đã tick)";
+            _autoStatus.ForeColor = Green;
+        }
     }
 
     private async Task RestartAdbAsync()
@@ -620,7 +714,34 @@ public sealed class MainForm : Form
         gr.Cells[3].Value = text;
         gr.Cells[3].Style.ForeColor = color;
         gr.Cells[3].Style.SelectionForeColor = Color.White;
+        FillDebugCell(gr.Cells[4], r);
         gr.DefaultCellStyle.Font = r.Saved == null ? new Font(Font, FontStyle.Italic) : null;
+    }
+
+    /// <summary>Cột DebugView: đang bật cho game nào, đang tắt, hoặc để trống khi máy chưa kết nối.</summary>
+    private void FillDebugCell(DataGridViewCell cell, DeviceRow r)
+    {
+        string text = "";
+        string tip = "";
+        Color color = Gray;
+        if (r.IsReady && _debugPackages.TryGetValue(r.Online!.Serial, out string? package))
+        {
+            if (package.Length == 0)
+                text = "Tắt";
+            else
+            {
+                string game = _data.GameName(package);
+                if (game.Length == 0)
+                    game = package;
+                text = "Bật: " + game;
+                tip = "Firebase DebugView đang bật cho " + package;
+                color = Green;
+            }
+        }
+        cell.Value = text;
+        cell.ToolTipText = tip;
+        cell.Style.ForeColor = color;
+        cell.Style.SelectionForeColor = Color.White;
     }
 
     private bool IsChecked(DeviceRow r) =>
@@ -653,7 +774,53 @@ public sealed class MainForm : Form
             RebuildDeviceGrid(_online);
         }
         finally { _refreshingDevices = false; }
+        await ReadDebugViewAsync(false);
     }
+
+    /// <summary>
+    /// Đọc trạng thái DebugView của các máy đang kết nối. Bảng làm mới 4 giây một lần nhưng mỗi máy chỉ đọc một lần lúc vừa kết nối,
+    /// để không hỏi điện thoại liên tục khi đang chơi; again = đọc lại hết.
+    /// </summary>
+    private async Task ReadDebugViewAsync(bool again)
+    {
+        List<string> ready = new List<string>();
+        foreach (AdbDevice device in _online)
+        {
+            if (device.IsReady)
+                ready.Add(device.Serial);
+        }
+
+        // Máy vừa mất kết nối có thể là đang khởi động lại (DebugView tự tắt) → quên đi để lần sau đọc lại
+        foreach (string serial in _debugPackages.Keys.ToList())
+        {
+            if (!ready.Contains(serial))
+                _debugPackages.Remove(serial);
+        }
+
+        List<Task> reads = new List<Task>();
+        foreach (string serial in ready)
+        {
+            if (again || !_debugPackages.ContainsKey(serial))
+                reads.Add(ReadDebugViewOfAsync(serial));
+        }
+        if (reads.Count > 0)
+        {
+            await Task.WhenAll(reads);
+            RebuildDeviceGrid(_online);
+        }
+    }
+
+    private async Task ReadDebugViewOfAsync(string serial)
+    {
+        string? package = await FirebaseDebugView.ReadAsync(serial);
+        if (package != null)
+            _debugPackages[serial] = package;
+    }
+
+    private Task RereadDebugViewAsync() => ReadDebugViewAsync(true);
+
+    // Quay lại cửa sổ tool: có thể vừa bật / tắt bằng lệnh adb ở chỗ khác
+    private async void OnFormActivated(object? sender, EventArgs e) => await Guard(RereadDebugViewAsync);
 
     // ===================== Kết nối =====================
 
@@ -715,6 +882,16 @@ public sealed class MainForm : Form
         if (d.Port > 0 && tried.Add(d.Address) && await TryConnectAsync(d.Address))
             return await AfterConnectAsync(d, d.Host, d.Port);
 
+        // Biết serial mà chưa kết nối lần nào = máy nạp từ DanhSachMay.json, chưa ghép nối với máy tính này
+        if (d.Serial.Length > 0 && d.LastConnected == null)
+        {
+            string message = $"\"{d.Name}\" chưa ghép nối với máy tính này. Bấm \"Ghép nối mới...\" (nhóm Kết nối) và làm theo hướng dẫn (chỉ cần 1 lần).";
+            Log(message, Orange);
+            if (interactive)
+                Info(message);
+            return null;
+        }
+
         if (!interactive)
         {
             Log($"[{d.Name}] Không kết nối được. Kiểm tra Wireless debugging đang bật và cùng Wi-Fi.", Red);
@@ -743,7 +920,7 @@ public sealed class MainForm : Form
         await RefreshDevicesAsync();
         var state = _online.FirstOrDefault(x => x.Serial == target)?.State;
         if (state == "unauthorized")
-            Log($"[{d.Name}] Máy báo chưa cho phép: xác nhận trên điện thoại, hoặc \"Ghép nối mới...\" lại.", Orange);
+            Log($"[{d.Name}] Máy báo chưa cho phép: xác nhận trên điện thoại, hoặc ghép nối lại bằng \"Ghép nối mới...\" (nhóm Kết nối).", Orange);
         else
             Log($"[{d.Name}] Đã kết nối {target}", Green);
         return target;
@@ -774,7 +951,7 @@ public sealed class MainForm : Form
         if (row == null) return;
         if (row.Saved == null)
         {
-            Info(row.IsReady ? "Thiết bị này đang kết nối. Bấm \"Sửa...\" để lưu vào danh sách." : "Thiết bị chưa sẵn sàng: " + row.Online?.State);
+            Info(row.IsReady ? "Thiết bị này đang kết nối. Bấm \"Sửa...\" (nhóm Danh sách máy) để lưu vào danh sách." : "Thiết bị chưa sẵn sàng: " + row.Online?.State);
             return;
         }
         await ConnectSavedAsync(row.Saved, true);
@@ -822,6 +999,336 @@ public sealed class MainForm : Form
             () => BuildDeviceRows(_online).Where(r => r.IsReady).Select(r => (r.Name, r.Online!.Serial)).ToList(),
             target, package, Icon);
         form.Show();   // không modal: vừa xem log vừa cài / mở app được
+    }
+
+    /// <summary>Popup giả lập tỉ lệ màn hình trên máy đang chọn (để test UI mà không cần nhiều điện thoại).</summary>
+    private async Task ShowScreenSizeAsync()
+    {
+        DeviceRow? row = SelectedDeviceRow();
+        if (EnsureAdb() && row != null)
+        {
+            string? target = null;
+            if (row.IsReady)
+                target = row.Online!.Serial;
+            else if (row.Saved != null)
+                target = await ConnectSavedAsync(row.Saved, true);
+
+            if (target == null)
+                Info($"\"{row.Name}\" chưa kết nối nên không đổi được màn hình.");
+            else
+            {
+                using ScreenSizeForm dlg = new ScreenSizeForm(row.Name, target, _data);
+                dlg.ShowDialog(this);
+                if (dlg.IsSimulating)
+                    Log($"[{row.Name}] Màn hình đang giả lập {dlg.CurrentText}. Test xong nhớ bấm \"Tỉ lệ màn hình...\" → \"Trả về gốc\".", Orange);
+                else if (dlg.Changed)
+                    Log($"[{row.Name}] Màn hình đã về gốc {dlg.CurrentText}", Green);
+            }
+        }
+    }
+
+    private async Task CaptureSelectedAsync()
+    {
+        DeviceRow? row = SelectedDeviceRow();
+        if (row != null)
+            await CaptureAsync([row]);
+    }
+
+    private async Task CaptureCheckedAsync()
+    {
+        List<DeviceRow> rows = CheckedDeviceRows();
+        if (rows.Count == 0)
+            Info("Chưa tick máy nào ở cột \"Cài\".");
+        else
+            await CaptureAsync(rows);
+    }
+
+    /// <summary>Chụp các máy cùng một lúc, lưu ảnh và copy vào clipboard.</summary>
+    private async Task CaptureAsync(List<DeviceRow> rows)
+    {
+        if (EnsureAdb())
+        {
+            // Kết nối xong hết rồi mới chụp, để ảnh của các máy cùng một thời điểm
+            List<(string Name, string Target)> ready = new List<(string Name, string Target)>();
+            foreach (DeviceRow row in rows)
+            {
+                string? target = null;
+                if (row.IsReady)
+                    target = row.Online!.Serial;
+                else if (row.Saved != null)
+                    target = await ConnectSavedAsync(row.Saved, rows.Count == 1);
+
+                if (target != null)
+                    ready.Add((row.Name, target));
+                else
+                    Log($"[{row.Name}] Chưa kết nối nên không chụp được.", Red);
+            }
+
+            List<Task<string?>> captures = new List<Task<string?>>();
+            foreach ((string name, string target) in ready)
+                captures.Add(CaptureOneAsync(name, target));
+
+            List<string> paths = new List<string>();
+            foreach (string? path in await Task.WhenAll(captures))
+            {
+                if (path != null)
+                    paths.Add(path);
+            }
+            if (paths.Count > 0)
+                CopyImages(paths);
+        }
+    }
+
+    private async Task<string?> CaptureOneAsync(string name, string target)
+    {
+        string? path = null;
+        try
+        {
+            Log($"[{name}] Đang chụp màn hình...", Gray);
+            path = await Screenshot.CaptureAsync(target, name, SaveFolders.Screenshots(_data));
+            Log($"[{name}] Đã lưu ảnh {path}", Green);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            Log($"[{name}] {ex.Message}", Red);
+        }
+        return path;
+    }
+
+    /// <summary>Một ảnh thì copy ảnh (dán vào khung chat được), nhiều ảnh thì copy các file.</summary>
+    private void CopyImages(List<string> paths)
+    {
+        try
+        {
+            if (paths.Count == 1)
+            {
+                using Image image = Image.FromFile(paths[0]);
+                Clipboard.SetImage(image);
+            }
+            else
+            {
+                System.Collections.Specialized.StringCollection files = new System.Collections.Specialized.StringCollection();
+                files.AddRange(paths.ToArray());
+                Clipboard.SetFileDropList(files);
+            }
+            Log($"Đã copy {paths.Count} ảnh, bấm Ctrl+V để dán.", Gray);
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            Log("Ảnh đã lưu nhưng không copy được (clipboard đang bị app khác giữ), thử chụp lại.", Orange);
+        }
+    }
+
+    /// <summary>Cửa sổ quay video màn hình của máy đang chọn (mỗi máy một cửa sổ, không chặn cửa sổ chính).</summary>
+    private async Task ShowScreenRecordAsync()
+    {
+        DeviceRow? row = SelectedDeviceRow();
+        if (EnsureAdb() && row != null)
+        {
+            string? target = null;
+            if (row.IsReady)
+                target = row.Online!.Serial;
+            else if (row.Saved != null)
+                target = await ConnectSavedAsync(row.Saved, true);
+
+            if (target == null)
+                Info($"\"{row.Name}\" chưa kết nối nên không quay được.");
+            else
+            {
+                ScreenRecordForm? form = null;
+                foreach (ScreenRecordForm open in Application.OpenForms.OfType<ScreenRecordForm>())
+                {
+                    if (open.DeviceKey == row.Key)
+                        form = open;
+                }
+
+                if (form == null)
+                {
+                    form = new ScreenRecordForm(row.Key, row.Name, target, _data, Icon);
+                    form.Show();
+                }
+                else
+                {
+                    if (!form.IsBusy)
+                        form.Target = target;   // vừa kết nối lại: cổng có thể đã đổi
+                    form.WindowState = FormWindowState.Normal;
+                    form.Activate();
+                }
+            }
+        }
+    }
+
+    /// <summary>Cửa sổ đo FPS, RAM, nhiệt độ của game trên máy đang chọn (mỗi máy một cửa sổ, không chặn cửa sổ chính).</summary>
+    private async Task ShowPerfAsync()
+    {
+        DeviceRow? row = SelectedDeviceRow();
+        if (EnsureAdb() && row != null)
+        {
+            // Game cần đo: theo APK đang chọn, không có thì lấy APK đầu danh sách đã biết package
+            string package = SelectedApk()?.PackageName ?? "";
+            foreach (SavedApk apk in _data.Apks)
+            {
+                if (package.Length == 0)
+                    package = apk.PackageName;
+            }
+
+            string? target = null;
+            if (package.Length > 0)
+            {
+                if (row.IsReady)
+                    target = row.Online!.Serial;
+                else if (row.Saved != null)
+                    target = await ConnectSavedAsync(row.Saved, true);
+            }
+
+            if (package.Length == 0)
+                Info("Thêm APK của game vào danh sách trước (để biết cần đo app nào).");
+            else if (target == null)
+                Info($"\"{row.Name}\" chưa kết nối nên không đo được.");
+            else
+            {
+                PerfForm? form = null;
+                foreach (PerfForm open in Application.OpenForms.OfType<PerfForm>())
+                {
+                    if (open.DeviceKey == row.Key)
+                        form = open;
+                }
+
+                if (form == null)
+                {
+                    form = new PerfForm(row.Key, row.Name, target, package, _data, Icon);
+                    form.Show();
+                }
+                else
+                {
+                    form.Target = target;   // vừa kết nối lại: cổng có thể đã đổi, lần đo sau dùng cổng mới
+                    form.WindowState = FormWindowState.Normal;
+                    form.Activate();
+                }
+            }
+        }
+    }
+
+    /// <summary>Cửa sổ duyệt file trên máy đang chọn và lấy về máy tính (mỗi máy một cửa sổ, không chặn cửa sổ chính).</summary>
+    private async Task ShowPhoneFilesAsync()
+    {
+        DeviceRow? row = SelectedDeviceRow();
+        if (EnsureAdb() && row != null)
+        {
+            string? target = null;
+            if (row.IsReady)
+                target = row.Online!.Serial;
+            else if (row.Saved != null)
+                target = await ConnectSavedAsync(row.Saved, true);
+
+            if (target == null)
+                Info($"\"{row.Name}\" chưa kết nối nên không xem file được.");
+            else
+            {
+                PhoneFilesForm? form = null;
+                foreach (PhoneFilesForm open in Application.OpenForms.OfType<PhoneFilesForm>())
+                {
+                    if (open.DeviceKey == row.Key)
+                        form = open;
+                }
+
+                if (form == null)
+                {
+                    form = new PhoneFilesForm(row.Key, row.Name, target, _data, Icon);
+                    form.Show();
+                }
+                else
+                {
+                    form.Target = target;   // vừa kết nối lại: cổng có thể đã đổi
+                    form.WindowState = FormWindowState.Normal;
+                    form.Activate();
+                }
+            }
+        }
+    }
+
+    private Task EnableDebugViewAsync() => SetDebugViewAsync(true);
+
+    private Task DisableDebugViewAsync() => SetDebugViewAsync(false);
+
+    /// <summary>Bật (cho game chọn trong popup) hoặc tắt Firebase DebugView trên máy đang chọn.</summary>
+    private async Task SetDebugViewAsync(bool enabled)
+    {
+        DeviceRow? row = SelectedDeviceRow();
+        if (EnsureAdb() && row != null)
+        {
+            string? target = null;
+            if (row.IsReady)
+                target = row.Online!.Serial;
+            else if (row.Saved != null)
+                target = await ConnectSavedAsync(row.Saved, true);
+
+            if (target == null)
+                Info($"\"{row.Name}\" chưa kết nối nên không đổi DebugView được.");
+            else if (enabled)
+            {
+                string current = await FirebaseDebugView.ReadAsync(target) ?? "";
+                using DebugViewForm dlg = new DebugViewForm(row.Name, current, _data);
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                    await EnableDebugViewOnAsync(row.Name, target, dlg.Package);
+            }
+            else
+                await DisableDebugViewOnAsync(row.Name, target);
+
+            if (target != null)
+                await ReadDebugViewAsync(true);
+        }
+    }
+
+    private async Task EnableDebugViewOnAsync(string name, string target, string package)
+    {
+        try
+        {
+            (TimeSpan clockGap, string stopped) = await FirebaseDebugView.EnableAsync(target, package);
+            if (stopped.Length > 0)
+                Log($"[{name}] Đã tắt {stopped} vì game này đang chạy ở chế độ debug.", Gray);
+            Log($"[{name}] Đã bật DebugView cho {package}. Máy có thể mất vài phút mới hiện trên Firebase.", Green);
+            if (Math.Abs(clockGap.TotalMinutes) >= 10)
+            {
+                string direction = clockGap > TimeSpan.Zero ? "nhanh" : "chậm";
+                Log($"[{name}] Giờ điện thoại {direction} hơn máy tính {FormatGap(clockGap.Duration())}: DebugView có thể không hiện. Chỉnh ngày giờ đúng trên cả hai máy.", Orange);
+            }
+            await LaunchOnAsync(name, target, package);
+        }
+        catch (InvalidOperationException ex)
+        {
+            Log($"[{name}] {ex.Message}", Red);
+        }
+    }
+
+    private async Task DisableDebugViewOnAsync(string name, string target)
+    {
+        try
+        {
+            (string package, bool wasRunning) = await FirebaseDebugView.DisableAsync(target);
+            if (package.Length == 0)
+                Log($"[{name}] Máy này không bật DebugView cho game nào.", Gray);
+            else
+                Log($"[{name}] Đã tắt DebugView của {package}.", Green);
+            if (wasRunning)
+                await LaunchOnAsync(name, target, package);
+        }
+        catch (InvalidOperationException ex)
+        {
+            Log($"[{name}] {ex.Message}", Red);
+        }
+    }
+
+    private static string FormatGap(TimeSpan gap)
+    {
+        string text;
+        if (gap.TotalDays >= 1)
+            text = $"{gap.TotalDays:0.#} ngày";
+        else if (gap.TotalHours >= 1)
+            text = $"{gap.TotalHours:0.#} giờ";
+        else
+            text = $"{gap.TotalMinutes:0} phút";
+        return text;
     }
 
     private async Task ConnectAllAsync()
@@ -935,6 +1442,45 @@ public sealed class MainForm : Form
         return device;
     }
 
+    /// <summary>Tạo bộ cài một file exe cho máy tính khác: có sẵn adb, aapt và danh sách máy đang lưu.</summary>
+    private Task CreateSetupAsync()
+    {
+        string exe = Environment.ProcessPath!;
+        if (!Setup.IsStandalone(exe))
+            Info("Bản đang chạy cần cài .NET nên không gửi cho máy khác được. Hãy mở bản trong thư mục publish-standalone.");
+        else
+        {
+            using SaveFileDialog dlg = new SaveFileDialog
+            {
+                Title = "Tạo bộ cài cho máy khác", Filter = "File cài đặt (*.exe)|*.exe", FileName = Setup.DefaultFileName,
+                InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            };
+            if (dlg.ShowDialog(this) == DialogResult.OK)
+            {
+                Setup.Create(exe, _data.Devices, dlg.FileName);
+                Log($"Đã tạo {dlg.FileName}, kèm {_data.Devices.Count} máy trong danh sách (người nhận thấy được tên máy). " +
+                    "Máy khác chỉ cần bấm đúp file này.", Green);
+            }
+        }
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Nạp danh sách máy gửi kèm bộ cài (nếu có).</summary>
+    private void ImportBundledDevices()
+    {
+        try
+        {
+            int added = DeviceList.ImportBundled(_data);
+            SaveData();
+            if (added > 0)
+                Log($"Đã nạp {added} máy từ danh sách gửi kèm. Mỗi máy cần ghép nối với máy tính này 1 lần: bấm \"Ghép nối mới...\" (nhóm Kết nối).", Blue);
+        }
+        catch (Exception ex)
+        {
+            Log($"Không đọc được {DeviceList.BundledPath}: {ex.Message}", Red);
+        }
+    }
+
     private async Task AddDeviceAsync()
     {
         using var dlg = new FieldDialog("Thêm thiết bị",
@@ -1000,7 +1546,7 @@ public sealed class MainForm : Form
             }
         }
         else if (!Confirm("Thiết bị đang cắm USB. Lưu lại để lần sau nhận ra khi cắm USB?\n\n" +
-                          "Muốn cài qua Wi-Fi mà không phải nhập cổng: chọn \"No\" rồi bấm \"Wi-Fi cổng cố định (USB)\"."))
+                          "Muốn cài qua Wi-Fi mà không phải nhập cổng: chọn \"No\" rồi bấm \"Wi-Fi cổng cố định (USB)\" ở nhóm Kết nối."))
             return;
 
         using var dlg = new FieldDialog("Lưu thiết bị", $"{d.Model}   •   serial {d.Serial}", ("Tên", d.Name));
@@ -1090,10 +1636,8 @@ public sealed class MainForm : Form
 
     private void UpdateLatestTooltip() =>
         _tips.SetToolTip(_latestButton, _data.BuildFolder.Length > 0
-            ? $"Lấy file .apk mới nhất trong:\n{_data.BuildFolder}\n(đổi bằng nút \"Thư mục build...\")"
+            ? $"Lấy file .apk mới nhất trong:\n{_data.BuildFolder}\n(đổi trong ⚙ Cài đặt)"
             : "Chưa chọn thư mục build — bấm để chọn");
-
-    private Task ChooseBuildFolderAsync() => Task.FromResult(PickBuildFolder());
 
     private bool PickBuildFolder()
     {
@@ -1101,10 +1645,7 @@ public sealed class MainForm : Form
         if (Directory.Exists(_data.BuildFolder)) dlg.InitialDirectory = _data.BuildFolder;
         else if (Directory.Exists(_data.LastFolder)) dlg.InitialDirectory = _data.LastFolder;
         if (dlg.ShowDialog(this) != DialogResult.OK) return false;
-        _data.BuildFolder = dlg.SelectedPath;
-        SaveData();
-        UpdateLatestTooltip();
-        Log($"Thư mục build: {_data.BuildFolder}", Gray);
+        SetBuildFolder(dlg.SelectedPath);
         return true;
     }
 
@@ -1430,13 +1971,6 @@ public sealed class MainForm : Form
         finally { _smbChecking = false; }
     }
 
-    private Task ShowSmbSetupAsync()
-    {
-        using var dlg = new SmbSetupForm(firstRun: false, SaveData, Icon);
-        dlg.ShowDialog(this);
-        return Task.CompletedTask;
-    }
-
     // ===================== Chạy ngầm (khay hệ thống) =====================
 
     private static Icon? LoadAppIcon(Size? size)
@@ -1457,15 +1991,15 @@ public sealed class MainForm : Form
     {
         var menu = new ContextMenuStrip();
         var open = new ToolStripMenuItem("Mở APK Installer", null, (_, _) => RestoreWindow()) { Font = new Font("Segoe UI", 9f, FontStyle.Bold) };
-        _trayAutoInstall = new ToolStripMenuItem("Tự cài bản mới lên máy đã tick", null, (_, _) => _optAutoInstall.Checked = !_optAutoInstall.Checked);
+        _trayAutoInstall = new ToolStripMenuItem("Tự cài bản mới lên máy đã tick", null, (_, _) => SetAutoInstall(!_data.AutoInstall));
         _trayStartup = new ToolStripMenuItem("Khởi động cùng Windows (chạy ngầm)", null, (_, _) => ToggleStartup());
-        var settings = new ToolStripMenuItem("Cài đặt mở thư mục chia sẻ...", null, (_, _) => { RestoreWindow(); _ = Guard(ShowSmbSetupAsync); });
+        var settings = new ToolStripMenuItem("Cài đặt...", null, (_, _) => { RestoreWindow(); _ = Guard(ShowSettingsAsync); });
         menu.Items.AddRange([open, new ToolStripSeparator(), _trayAutoInstall, _trayStartup, settings, new ToolStripSeparator(),
             new ToolStripMenuItem("Thoát", null, (_, _) => ExitApp())]);
         menu.Opening += (_, _) =>
         {
-            _trayAutoInstall.Checked = _optAutoInstall.Checked;
-            _trayAutoInstall.Enabled = _optAutoInstall.Enabled;
+            _trayAutoInstall.Checked = _data.AutoInstall;
+            _trayAutoInstall.Enabled = _data.AutoPrefetch;
             _trayStartup.Checked = Startup.IsEnabled;
         };
         return menu;
@@ -1493,11 +2027,34 @@ public sealed class MainForm : Form
             RestoreWindow();
             if (!Confirm("Đang cài APK lên điện thoại. Thoát bây giờ sẽ dừng việc cài.\n\nVẫn thoát?")) return;
         }
-        _exiting = true;
-        Close();
+        if (!IsRecording())
+        {
+            _exiting = true;
+            Close();
+        }
     }
 
-    private void ToggleStartup()
+    /// <summary>Đang quay video thì đưa cửa sổ quay lên và báo dừng trước, để không mất video.</summary>
+    private bool IsRecording()
+    {
+        ScreenRecordForm? busy = null;
+        foreach (ScreenRecordForm form in Application.OpenForms.OfType<ScreenRecordForm>())
+        {
+            if (form.IsBusy)
+                busy = form;
+        }
+
+        if (busy != null)
+        {
+            busy.WindowState = FormWindowState.Normal;
+            busy.Activate();
+            MessageBox.Show(busy, "Đang quay video màn hình. Bấm \"Dừng và lưu\" xong rồi hãy thoát.", Text,
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        return busy != null;
+    }
+
+    internal void ToggleStartup()
     {
         try
         {
@@ -1530,29 +2087,6 @@ public sealed class MainForm : Form
             Flags = 3 | 12,   // FLASHW_ALL | FLASHW_TIMERNOFG
         };
         FlashWindowEx(ref info);
-    }
-
-    /// <summary>Thêm luật Windows Firewall cho cổng UDP (cần quyền Admin, Windows sẽ hỏi UAC).</summary>
-    private Task OpenFirewallAsync()
-    {
-        var port = _data.NotifyPort;
-        var rule = $"APK Installer (UDP {port})";
-        if (!Confirm($"Mở cổng UDP {port} trong Windows Firewall để nhận tín hiệu build mới từ máy build?\n\n" +
-                     "Windows sẽ hỏi quyền Administrator.")) return Task.CompletedTask;
-        try
-        {
-            var args = $"/c netsh advfirewall firewall delete rule name=\"{rule}\" >nul & " +
-                       $"netsh advfirewall firewall add rule name=\"{rule}\" dir=in action=allow protocol=UDP localport={port}";
-            using var p = Process.Start(new ProcessStartInfo("cmd.exe", args) { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
-            p?.WaitForExit(15000);
-            Log(p?.ExitCode == 0 ? $"Đã mở cổng UDP {port} trong Windows Firewall." : $"Không mở được cổng UDP {port} (mã lỗi {p?.ExitCode}).",
-                p?.ExitCode == 0 ? Green : Red);
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            Log("Đã huỷ (không cấp quyền Administrator).", Orange);
-        }
-        return Task.CompletedTask;
     }
 
     private Task AddApkFolderAsync()
@@ -1906,8 +2440,8 @@ public sealed class MainForm : Form
         if (!r.Output.Contains("Success"))
         {
             var code = Regex.Match(r.Output, @"INSTALL_[A-Z_]+").Value;
-            var reason = code.Length > 0 ? $"{code}. {Explain(code)}".Trim() : "Mất kết nối hoặc adb lỗi (xem nhật ký).";
-            Log($"[{name}] Cài thất bại{(code.Length > 0 ? ": " + code : "")}. {Explain(code)}", Red);
+            var reason = code.Length > 0 ? $"{code}. {Explain(code)}".Trim() : AdbReason(r.Output);
+            Log($"[{name}] Cài thất bại: {reason}", Red);
 
             var pkg = apk.PackageName.Length > 0 ? apk.PackageName
                 : Regex.Match(r.Output, @"(?:Existing package|Package) ([\w\.]+)") is { Success: true } pm ? pm.Groups[1].Value : "";
@@ -1930,14 +2464,34 @@ public sealed class MainForm : Form
             }, timeoutMs: 15 * 60 * 1000);
             if (!r.Output.Contains("Success"))
             {
-                Log($"[{name}] Cài lại vẫn thất bại.", Red);
-                return "Gỡ rồi cài lại vẫn thất bại (xem nhật ký).";
+                string retryReason = AdbReason(r.Output);
+                Log($"[{name}] Cài lại vẫn thất bại: {retryReason}", Red);
+                return "Gỡ rồi cài lại vẫn thất bại: " + retryReason;
             }
         }
 
         Log($"[{name}] ✓ Cài xong ({sw.Elapsed.TotalSeconds:0.0}s)", Green);
         if (_optLaunch.Checked) await LaunchOnAsync(name, target, apk.PackageName);
         return null;
+    }
+
+    // Lấy lý do từ chính output của adb (bỏ dòng tiến trình và phần đầu "failed to install <file>:")
+    private static string AdbReason(string output)
+    {
+        List<string> lines = new List<string>();
+        foreach (string raw in output.Split('\n'))
+        {
+            string line = Regex.Replace(raw.Trim(), @"^adb(\.exe)?: failed to install .*?\.apk:", "").Trim();
+            if (line.Length > 0 && !line.StartsWith("Performing "))
+                lines.Add(line);
+        }
+
+        string reason;
+        if (lines.Count > 0)
+            reason = string.Join(" ", lines);
+        else
+            reason = "Máy không trả về lý do (kết nối có thể bị đóng giữa chừng).";
+        return reason;
     }
 
     /// <summary>Thông báo Windows ở góc màn hình (bấm vào → mở tool).</summary>

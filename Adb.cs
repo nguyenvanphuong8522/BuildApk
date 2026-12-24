@@ -80,10 +80,13 @@ public static partial class Adb
         return list;
     }
 
-    public static string? DetectAdb() => CandidatePaths().FirstOrDefault(File.Exists);
+    public static string? DetectAdb() => CandidatePaths().FirstOrDefault(File.Exists) ?? BundledSdk.AdbPath();
 
-    /// <summary>aapt nằm trong build-tools cạnh platform-tools; dùng để đọc package name / version của APK.</summary>
-    public static string? FindAapt()
+    /// <summary>aapt dùng để đọc package name / version của APK; SDK của máy không có build-tools thì dùng bản nhúng sẵn.</summary>
+    public static string? FindAapt() => FindSdkAapt() ?? BundledSdk.AaptPath();
+
+    /// <summary>aapt nằm trong build-tools cạnh platform-tools.</summary>
+    private static string? FindSdkAapt()
     {
         try
         {
@@ -108,7 +111,7 @@ public static partial class Adb
 
     /// <summary>Chạy adb (hoặc exe khác) và gom stdout + stderr. onLine được gọi trên thread nền.</summary>
     public static async Task<AdbResult> RunAsync(IEnumerable<string> args, Action<string>? onLine = null,
-        int timeoutMs = 30000, string? exe = null)
+        int timeoutMs = 30000, string? exe = null, CancellationToken cancel = default)
     {
         var psi = new ProcessStartInfo(exe ?? AdbPath)
         {
@@ -150,11 +153,12 @@ public static partial class Adb
         p.BeginOutputReadLine();
         p.BeginErrorReadLine();
 
-        var timeout = Task.Delay(timeoutMs > 0 ? timeoutMs : Timeout.Infinite);
+        var timeout = Task.Delay(timeoutMs > 0 ? timeoutMs : Timeout.Infinite, cancel);   // huỷ cũng dừng lệnh như hết giờ
         if (await Task.WhenAny(exited.Task, timeout) != exited.Task)
         {
             // Không kill cả cây: lệnh đầu tiên có thể là cha của adb server
             try { p.Kill(); } catch { }
+            await Task.WhenAny(exited.Task, Task.Delay(2000));   // tắt hẳn rồi mới nhả file đang ghi dở
             Add("(quá thời gian chờ, đã dừng lệnh)");
             return new AdbResult(-2, Text());
         }

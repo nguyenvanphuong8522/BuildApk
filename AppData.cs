@@ -45,6 +45,16 @@ public sealed class AppData
     public bool SmbPromptShown { get; set; }        // đã kiểm tra cấu hình mở thư mục chia sẻ (guest + ký SMB) lần đầu mở tool
     public bool TrayHintShown { get; set; }         // đã báo "tool vẫn chạy ngầm ở khay hệ thống" lần đầu bấm X
     public int NotifyPort { get; set; } = 47800;    // cổng UDP nhận tín hiệu "build mới" từ máy build
+    public Dictionary<string, string> ScreenOriginals { get; set; } = new();   // ro.serialno → màn hình trước khi giả lập tỉ lệ, để trả về đúng
+    public int PerfTargetFps { get; set; } = 55;    // mốc FPS trong cửa sổ "Đo hiệu năng"
+    public string PhoneFolder { get; set; } = "";     // thư mục trên điện thoại xem lần trước (cửa sổ "File trên máy")
+    public string ScreenshotSaveDir { get; set; } = "";   // nơi lưu ảnh chụp màn hình; trống = Pictures\ApkInstaller
+    public string VideoSaveDir { get; set; } = "";        // nơi lưu video quay màn hình; trống = Videos\ApkInstaller
+    public string PhoneSaveDir { get; set; } = "";    // nơi lưu file lấy từ điện thoại; trống = Downloads\ApkInstaller
+    public List<string> DebugPackages { get; set; } = [];   // các game người dùng nhập để bật Firebase DebugView
+    public string LastDebugPackage { get; set; } = "";      // game bật DebugView lần trước, để chọn sẵn
+    public List<string> OpenButtonGroups { get; set; } = ["connect"];   // các nhóm nút bên Thiết bị đang mở
+    public DateTime DeviceListImported { get; set; }   // thời điểm sửa của file DanhSachMay.json đã nạp; file khác → nạp tiếp
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
@@ -68,6 +78,18 @@ public sealed class AppData
             try { File.Copy(DataFile, DataFile + ".bad", true); } catch { }
         }
         return new AppData();
+    }
+
+    /// <summary>Tên game theo APK trong danh sách, chuỗi rỗng nếu chưa có APK nào của package này.</summary>
+    public string GameName(string package)
+    {
+        string name = "";
+        foreach (SavedApk apk in Apks)
+        {
+            if (apk.PackageName == package && apk.Label.Length > 0)
+                name = apk.Label;
+        }
+        return name;
     }
 
     public void Save()

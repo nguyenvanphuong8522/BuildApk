@@ -33,6 +33,13 @@ internal static class Startup
         else key.DeleteValue(ValueName, false);
     }
 
+    /// <summary>Bật cho exe vừa cài (bộ cài gọi, nên không phải exe đang chạy).</summary>
+    public static void EnableFor(string exe)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKey);
+        key.SetValue(ValueName, $"\"{exe}\" {TrayArg}");
+    }
+
     /// <summary>Tên exe có số version (ApkInstaller_v1.9.exe) → đã bật thì trỏ lại vào bản đang chạy, để lên bản mới không phải bật lại.</summary>
     public static void RefreshPath()
     {
